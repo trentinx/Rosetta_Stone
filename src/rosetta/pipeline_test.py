@@ -10,5 +10,14 @@ datafr=datafr.split('.')
 dataen = [p + '.' for p in dataen if p]
 datafr = [p + '.' for p in datafr if p]
 
-for T in datafr :
+dataen = [p.replace('\' ','\'') for p in dataen if p]
+datafr = [p.replace('\' ','\'') for p in datafr if p]
+
+dataen = [p.replace(' .','').replace('.','') for p in dataen if p]
+datafr = [p.replace(' .','').replace('.','') for p in datafr if p]
+
+dataen = [p.replace(',','').replace(' ,','').replace('  ',' ') for p in dataen if p]
+datafr = [p.replace(',','').replace(' ,','').replace('  ',' ') for p in datafr if p]
+
+for T in dataen :
     print(T)
