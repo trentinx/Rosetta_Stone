@@ -10,3 +10,4 @@ wheels/
 .venv
 .python-version
 .ipynb_checkpoints
+.pytest_cache/

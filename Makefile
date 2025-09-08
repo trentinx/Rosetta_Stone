@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 clean:
-	@for file in ".ipynb_checkpoints" "*.egg-info" "__pycache__"; do \
+	@for file in ".ipynb_checkpoints" "*.egg-info" "__pycache__" ".pytest_cache"; do \
 	find -name  $$file | xargs rm -fr; \
 done
 
