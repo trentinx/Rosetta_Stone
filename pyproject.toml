@@ -6,9 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "coverage>=7.10.6",
-    "en-core-web-sm",
     "flask>=3.1.2",
-    "fr-core-news-sm",
     "jupyter>=1.1.1",
     "pytest>=8.4.1",
     "pytest-cov>=6.2.1",
