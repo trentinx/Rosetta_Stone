@@ -34,22 +34,24 @@ class Dataset:
         vocabulary: Property to get the vocabulary of the dataset.
         top_words(nb_words): Get the top N most frequent words.
         less_words(nb_words): Get the N least frequent words.
+    
         
     """
     corpus = []
     tokenized_corpus = {}
-    nlp =  None
     vocabulary_ = None
 
-    def __init__(self, data_dir, lang):
+    def __init__(self, preprocessor,data_dir=None):
         """
         Initialize the Dataset with data directory and language.
         Args:
             data_dir (str): Directory containing the dataset files.
             lang (str): Language code for the dataset (e.g., "en" for English, "fr" for French).
         """
-        self.nlp = spacy.load(SPACY_MODELS[lang])
-        self.corpus = load_data(data_dir, lang)
+        self.preprocessor = preprocessor
+        lang = preprocessor.lang
+        if data_dir:
+            self.corpus = load_data(data_dir, lang) 
 
     def tokenize(self, filename=None):
         """
@@ -61,13 +63,12 @@ class Dataset:
         nb_docs = 0
         tokenized_corpus = []
         corpus = self.corpus
-        nlp = self.nlp  
         doc_bin = filename and DocBin(store_user_data=True)
         while nb_docs < len(corpus):
             print(f"{nb_docs}/{len(corpus)} documents tokenized",end="\r")
             sample = corpus[nb_docs:nb_docs+1000]
             for doc in sample:
-                tokens = nlp(doc)
+                tokens = self.preprocessor.tokenize(doc)
                 tokenized_corpus.append(tokens)
                 filename and doc_bin.add(tokens)
             nb_docs +=1000
@@ -83,7 +84,7 @@ class Dataset:
             filename (str): Path to the file containing tokenized documents.
         """
         doc_bin = DocBin().from_disk(filename)
-        self.tokenized_corpus = list(doc_bin.get_docs(self.nlp.vocab))
+        self.tokenized_corpus = list(doc_bin.get_docs(self.preprocessor.tokenizer.vocab))
 
     @property
     def vocabulary(self):
@@ -99,12 +100,28 @@ class Dataset:
                 self.tokenize()
             for doc in self.tokenized_corpus:
                 for token in doc:
-                    if token.is_alpha and not token.pos_== 97:
-                        word = token.lemma_.lower()
-                        vocab[word] = vocab[word] + 1 if word in vocab else 1
-            self.vocabulary_ =  vocab
+                    token = token.text
+                    vocab[token] = vocab[token] + 1 if token in vocab else 1
+            self.vocabulary_ =  dict(sorted(vocab.items(),key=lambda x:x[1], reverse=True))
         return self.vocabulary_
+
+    @property
+    def indexes(self):
+        return list(self.vocabulary.keys())
     
+    def get_index(self, word):
+        """
+        Get the index of a word in the vocabulary.
+        Args:
+            word (str): The word to look up.
+        Returns:
+            int: The index of the word, or -1 if not found.
+        """
+        try:
+            return self.indexes.index(word)
+        except ValueError:
+            return -1
+        
     def top_words(self, nb_words):
         """
         Get the top N most frequent words.
@@ -126,6 +143,67 @@ class Dataset:
             dict: Dictionary of the N least frequent words and their frequencies."""
         output = sorted(self.vocabulary.items(),key=lambda x:x[1])[:nb_words]
         return dict(output)
+    
+class Preprocessor:
+    """
+    A class to preprocess text data, including tokenization and cleaning.
+    Methods:
+        __init__(lang): Initialize the Preprocessor with a specified language.
+        preprocess(text): Preprocess a given text string.
+    """
+    def __init__(self, lang):
+        try:
+            tokenizer = spacy.load(SPACY_MODELS[lang])
+        except OSError as e:
+            try :
+                spacy.cli.download(SPACY_MODELS[lang])
+            except Exception as e:
+                print("Spacy cli needs pip to install models, please run :")
+                print("python -m ensurepip --upgrade")
+            tokenizer = spacy.load(SPACY_MODELS[lang])
+        self.tokenizer = tokenizer
+        self.indexes = None
+        self.lang = lang
+
+    def set_indexes(self, indexes):
+        self.indexes = indexes
+
+    def save_indexes(self, filename):
+        if self.indexes:
+            with open(filename,"w",encoding="utf-8") as fd:
+                for index in self.indexes:
+                    fd.write(f"{index}\n")
+        else:
+            print("No indexes to save, please set them first")
+
+    def load_indexes(self, filename):
+        if os.path.exists(filename):
+            with open(filename,"r",encoding="utf-8") as fd:
+                self.indexes = [line.strip() for line in fd.readlines()]
+        else:
+            print(f"File {filename} does not exist")
+    
+    def tokenize(self, text):
+        """
+        Tokenize a given text string.
+        Args:
+            text (str): The text to tokenize.
+        Returns:
+            str: The tokenized text.
+        """
+        return  self.tokenizer(text)
+
+    def vectorize(self, text):
+        """
+        Vectorize a given text string.
+        Args:
+            text (str): The text to vectorize.
+        Returns:
+            list: The vectorized representation of the text.
+        """
+        tokens = self.tokenize(text)
+        return [self.indexes.index(token.text) if token.text in self.indexes else -1 for token in tokens]
+
 
 def load_data(data_dir, lang="en"):
     """
@@ -152,8 +230,9 @@ def load_and_save_dataset(data_dir,lang):
     Returns:
         Dataset: The loaded and tokenized dataset.
     """
-    dataset = Dataset(data_dir, lang)
-    dataset.tokenize(os.path.join("..","data",f"tokenized_corpus_{lang}"))
+    preprocessor = Preprocessor(lang)
+    dataset = Dataset(preprocessor,data_dir)
+    dataset.tokenize(os.path.join(data_dir,f"tokenized_corpus_{lang}"))
     return dataset
 
 
@@ -175,7 +254,7 @@ def draw_wordcloud(vocabulary):
 
 
 if __name__ == "__main__":
-    data_dir = os.path.join("..","data")
+    data_dir = "data"
     langs = ["fr","en"]
     for lang in langs:
         print(f"Loading dataset for language: {lang}")
