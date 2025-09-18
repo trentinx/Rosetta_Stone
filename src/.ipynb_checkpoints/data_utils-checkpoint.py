@@ -560,3 +560,82 @@ def objective_lstm(trial, SRC_VOCAB_SIZE, TGT_VOCAB_SIZE, FR_MAXLEN, EN_MAXLEN_D
     
     best_val_accuracy = max(history.history["val_accuracy"])
     return best_val_accuracy
+
+import numpy as np
+import tensorflow as tf
+
+def translate_lstm(
+    sentence: str,
+    encoder_model,
+    decoder_model,
+    fr_vocab,
+    en_vocab,
+    FR_MAXLEN,
+    EN_MAXLEN_DEC_IN,
+    clean_text,
+    tokenize
+):
+    """
+    Traduit une phrase française en anglais en utilisant un modèle encodeur-décodeur LSTM.
+
+    Args:
+        sentence (str): La phrase brute à traduire.
+        encoder_model: Le modèle d'inférence de l'encodeur LSTM.
+        decoder_model: Le modèle d'inférence du décodeur LSTM.
+        fr_vocab: L'objet vocabulaire pour le français.
+        en_vocab: L'objet vocabulaire pour l'anglais.
+        FR_MAXLEN (int): La longueur de padding pour les phrases sources.
+        EN_MAXLEN_DEC_IN (int): La longueur maximale de la phrase de sortie.
+        clean_text (function): La fonction pour nettoyer le texte.
+        tokenize (function): La fonction pour tokeniser le texte.
+
+    Returns:
+        str: La phrase traduite.
+    """
+    # 1. Prétraitement de la phrase d'entrée
+    # Le processus est identique à celui du RNN : nettoyage, tokenisation, numérisation, padding.
+    clean_sentence = clean_text(sentence)
+    tokens = tokenize(clean_sentence, 'fr')
+    numericalized = [fr_vocab.word2idx.get(token, fr_vocab.UNK_IDX) for token in tokens]
+    padded_input = tf.keras.preprocessing.sequence.pad_sequences(
+        [numericalized], maxlen=FR_MAXLEN, padding="post", value=fr_vocab.PAD_IDX
+    )
+
+    # 2. Encodage
+    # L'encodeur retourne maintenant une liste de deux états : [state_h, state_c].
+    states_value = encoder_model.predict(padded_input, verbose=0)
+
+    # 3. Boucle de Décodage
+    # On initialise la boucle avec le jeton <SOS> comme premier mot d'entrée.
+    current_token_idx = np.zeros((1, 1))
+    current_token_idx[0, 0] = en_vocab.SOS_IDX
+    
+    decoded_sentence_tokens = []
+    
+    # On limite la boucle pour éviter les traductions infinies.
+    for _ in range(EN_MAXLEN_DEC_IN):
+        # Le décodeur prend maintenant le token et les deux états en entrée.
+        # Il retourne les prédictions (logits) et les deux états mis à jour.
+        logits, h, c = decoder_model.predict(
+            [current_token_idx] + states_value, verbose=0
+        )
+        
+        # On met à jour les états pour la prochaine itération de la boucle.
+        states_value = [h, c]
+        
+        # On choisit le mot avec la plus haute probabilité (argmax).
+        predicted_token_idx = np.argmax(logits[0, -1, :])
+        
+        # Si le modèle prédit la fin de la phrase, on arrête.
+        if predicted_token_idx == en_vocab.EOS_IDX:
+            break
+        
+        # On convertit l'indice en mot et on l'ajoute à la phrase traduite.
+        predicted_word = en_vocab.idx2word.get(predicted_token_idx, en_vocab.UNK_TOKEN)
+        decoded_sentence_tokens.append(predicted_word)
+        
+        # Le mot qui vient d'être prédit devient l'entrée pour la prochaine étape.
+        current_token_idx[0, 0] = predicted_token_idx
+
+    # On joint les mots traduits pour former la phrase finale.
+    return " ".join(decoded_sentence_tokens)
