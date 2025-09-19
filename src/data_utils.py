@@ -639,3 +639,140 @@ def translate_lstm(
 
     # On joint les mots traduits pour former la phrase finale.
     return " ".join(decoded_sentence_tokens)
+
+import tensorflow as tf
+from tensorflow.keras.layers import Input, Embedding, GRU, Dense, Dropout
+from tensorflow.keras.models import Model
+
+def create_model_gru(trial, SRC_VOCAB_SIZE, TGT_VOCAB_SIZE, FR_MAXLEN, EN_MAXLEN_DEC_IN):
+    """Construit un modèle Seq2Seq avec des couches GRU et des hyperparamètres d'Optuna."""
+    # L'espace de recherche des hyperparamètres est le même
+    EMB_DIM = trial.suggest_int('emb_dim', 128, 512, step=64)
+    HID_DIM = trial.suggest_int('hid_dim', 256, 768, step=128)
+    DROPOUT_RATE = trial.suggest_float('dropout_rate', 0.1, 0.5)
+    LEARNING_RATE = trial.suggest_float('learning_rate', 1e-4, 1e-2, log=True)
+
+    # Architecture du modèle avec GRU
+    # Encodeur
+    encoder_inputs = Input(shape=(FR_MAXLEN,), name="encoder_input")
+    encoder_embedding = Embedding(input_dim=SRC_VOCAB_SIZE, output_dim=EMB_DIM, mask_zero=True, name="enc_embedding")(encoder_inputs)
+    
+    # ON REMPLACE SimpleRNN PAR GRU. La logique de l'état est identique.
+    _, enc_state_h = GRU(HID_DIM, return_state=True, name="encoder_gru")(encoder_embedding)
+    
+    # Décodeur
+    decoder_inputs = Input(shape=(EN_MAXLEN_DEC_IN,), name="decoder_input")
+    decoder_embedding_layer = Embedding(input_dim=TGT_VOCAB_SIZE, output_dim=EMB_DIM, mask_zero=True, name="dec_embedding")
+    decoder_embedding = decoder_embedding_layer(decoder_inputs)
+    
+    # ON REMPLACE SimpleRNN PAR GRU.
+    decoder_gru = GRU(HID_DIM, return_sequences=True, return_state=True, name="decoder_gru")
+    decoder_outputs, _ = decoder_gru(decoder_embedding, initial_state=enc_state_h)
+    decoder_outputs = Dropout(DROPOUT_RATE)(decoder_outputs)
+
+    # Couche de sortie
+    logits = Dense(TGT_VOCAB_SIZE, activation="softmax", name="output_classifier")(decoder_outputs)
+    model = Model(inputs=[encoder_inputs, decoder_inputs], outputs=logits)
+    
+    # Compilation
+    model.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=LEARNING_RATE),
+        loss='sparse_categorical_crossentropy',
+        metrics=["accuracy"],
+    )
+    return model
+
+import os
+from tqdm.keras import TqdmCallback
+from optuna.integration import TFKerasPruningCallback
+
+def objective_gru(trial, SRC_VOCAB_SIZE, TGT_VOCAB_SIZE, FR_MAXLEN, EN_MAXLEN_DEC_IN, final_data):
+    """Exécute un essai d'entraînement complet pour le modèle GRU."""
+    tf.keras.backend.clear_session()
+    
+    # On appelle la fonction de création du modèle GRU
+    model = create_model_gru(trial, SRC_VOCAB_SIZE, TGT_VOCAB_SIZE, FR_MAXLEN, EN_MAXLEN_DEC_IN)
+    
+    # --- Préparation des données (inchangée) ---
+    X_train = (final_data['train_encoder_input'], final_data['train_decoder_input'])
+    y_train = final_data['train_decoder_target']
+    X_val = (final_data['val_encoder_input'], final_data['val_decoder_input'])
+    y_val = final_data['val_decoder_target']
+
+    # Callbacks
+    # On met à jour les noms de dossiers et fichiers pour le GRU
+    trial_dir = f"optuna_trial_gru_{trial.number}"
+    os.makedirs(trial_dir, exist_ok=True)
+    
+    callbacks = [
+        TqdmCallback(verbose=1),
+        TFKerasPruningCallback(trial, "val_accuracy"),
+        tf.keras.callbacks.EarlyStopping(monitor="val_accuracy", patience=3, verbose=1, mode='max'),
+        tf.keras.callbacks.ModelCheckpoint(
+            filepath=os.path.join(trial_dir, "best_gru_model.keras"),
+            save_best_only=True,
+            monitor="val_accuracy",
+            mode='max'
+        ),
+    ]
+
+    # Entraînement
+    history = model.fit(
+        X_train,
+        y_train,
+        epochs=20,
+        batch_size=trial.suggest_categorical('batch_size', [32, 64]),
+        validation_data=(X_val, y_val),
+        verbose=0,
+        callbacks=callbacks,
+    )
+    
+    best_val_accuracy = max(history.history["val_accuracy"])
+    return best_val_accuracy
+
+def translate_gru(
+    sentence: str,
+    encoder_model,
+    decoder_model,
+    fr_vocab,
+    en_vocab,
+    FR_MAXLEN,
+    EN_MAXLEN_DEC_IN,
+    clean_text,
+    tokenize
+):
+    """Traduit une phrase en utilisant un modèle GRU d'inférence."""
+    
+    # Le prétraitement est identique
+    clean_sentence = clean_text(sentence)
+    tokens = tokenize(clean_sentence, 'fr')
+    numericalized = [fr_vocab.word2idx.get(token, fr_vocab.UNK_IDX) for token in tokens]
+    padded_input = tf.keras.preprocessing.sequence.pad_sequences(
+        [numericalized], maxlen=FR_MAXLEN, padding="post", value=fr_vocab.PAD_IDX
+    )
+
+    # L'encodeur retourne un seul état, comme le RNN
+    state_vector = encoder_model.predict(padded_input, verbose=0)
+
+    # La boucle de décodage est identique à celle du RNN
+    current_token_idx = np.zeros((1, 1))
+    current_token_idx[0, 0] = en_vocab.SOS_IDX
+    
+    decoded_sentence_tokens = []
+    
+    for _ in range(EN_MAXLEN_DEC_IN):
+        logits, state_vector = decoder_model.predict(
+            [current_token_idx, state_vector], verbose=0
+        )
+        
+        predicted_token_idx = np.argmax(logits[0, -1, :])
+        
+        if predicted_token_idx == en_vocab.EOS_IDX:
+            break
+        
+        predicted_word = en_vocab.idx2word.get(predicted_token_idx, en_vocab.UNK_TOKEN)
+        decoded_sentence_tokens.append(predicted_word)
+        
+        current_token_idx[0, 0] = predicted_token_idx
+
+    return " ".join(decoded_sentence_tokens)
