@@ -1,0 +1,16 @@
+name: Block prod merges into main
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  block-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        if: github.event.pull_request.head.ref == 'prod'
+        run: |
+          echo "❌ Merge depuis la branche 'prod' interdit."
+          exit 1
