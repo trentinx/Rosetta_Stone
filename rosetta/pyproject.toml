@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rosetta"
+version = "0.1.0"
+description = "Rosetta STone project"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "coverage>=7.10.6",
+    "jupyter>=1.1.1",
+    "pytest>=8.4.1",
+    "pytest-cov>=6.2.1",
+    "regex>=2025.9.1",
+    "seaborn>=0.13.2",
+    "spacy>=3.8.7",
+    "wordcloud>=1.9.4",
+    "pandas>=2.3.2",
+    "tensorflow-cpu>=2.20.0",
+    "optuna>=4.5.0",
+    "optuna-integration[tfkeras]>=4.5.0",
+    "scikit-learn>=1.7.2",
+    "pip>=25.2",
+]

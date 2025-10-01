@@ -1,0 +1,13 @@
+
+[project]
+name = "rosetta_flask"
+version = "0.1.0"
+description = "Rosetta Stone app project"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "flask>=3.1.2",
+    "spacy>=3.8.7",
+    "onnxruntime>=1.23.0",
+    "nltk>=3.9.2",
+]
